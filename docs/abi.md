@@ -34,6 +34,8 @@ and the subsystem version of the program. Without a version, the value is
 | `_M_MRX000` | MIPS only: 4000 |
 | `MIPSII` or `MIPSIV` | MIPS only: the instruction set |
 | `_MIPS_FP_` | MIPS only, with `-mhard-float` |
+| `SHx`, `_SHX_`, `_M_SH` | SuperH only |
+| `SH3` and `_SH3_`, or `SH4` and `_SH4_` | SuperH only: the processor |
 
 ## ARM
 
@@ -70,11 +72,29 @@ of the Microsoft structure layout.
   an FPU, use `-mhard-float`. For MIPSIV, use `-march=mips4`.
 - There is no `.pdata` function table. Exceptions are SjLj.
 
+## SuperH
+
+- Each argument uses one or more 4-byte slots, with no alignment. Slots 0
+  to 3 go in r4 to r7, then on the stack. The caller keeps 16 bytes of
+  stack for slots 0 to 3.
+- On the SH-4, a `float` in slot 0 to 3 goes in fr4 to fr7. A `double`
+  in slots 0 and 1 goes in dr4, and in slots 2 and 3 in dr6. The SH-3
+  has no FPU: floating-point values go in integer registers.
+- A function returns an integer of 32 bits or less in r0, a `float` in
+  fr0 and (on the SH-4) a `double` in dr0. All other values return
+  through a hidden pointer in slot 0.
+- On the SH-4, `FPSCR.PR` is 0 (single precision) at calls.
+- Atomic loads and stores are usual instructions. Read-modify-write
+  atomic operations call the `__sync_*` routines of `libwince.a`.
+- There is no `.pdata` function table. Exceptions are SjLj.
+- For all the rules, refer to the clang-retro LLVM documentation
+  (Windows CE on SuperH).
+
 ## Executable files
 
 | Field | Value |
 | --- | --- |
-| Machine | `IMAGE_FILE_MACHINE_ARM` (0x1C0) on ARM, `IMAGE_FILE_MACHINE_I386` on x86, `IMAGE_FILE_MACHINE_R4000` (0x166) on MIPS |
+| Machine | `IMAGE_FILE_MACHINE_ARM` (0x1C0) on ARM, `IMAGE_FILE_MACHINE_I386` on x86, `IMAGE_FILE_MACHINE_R4000` (0x166) on MIPS, `IMAGE_FILE_MACHINE_SH3` (0x1A2) on SH-3, `IMAGE_FILE_MACHINE_SH4` (0x1A6) on SH-4 |
 | Subsystem | `IMAGE_SUBSYSTEM_WINDOWS_CE_GUI` (9) |
 | Subsystem version | The version of the triple |
 | Image base of programs | 0x10000 |

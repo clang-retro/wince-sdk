@@ -1,7 +1,8 @@
 /*
- * sync.c - the __sync_* atomic routines for Windows CE on ARMv4 and ARMv5.
+ * sync.c - the __sync_* atomic routines for Windows CE on ARMv4, ARMv5, SH-3
+ * and SH-4.
  *
- * These processors have no exclusive load and store instructions, so the
+ * These processors have no atomic read-modify-write instructions, so the
  * compiler calls these routines for atomic operations. Each routine is a
  * compare-and-swap loop on InterlockedCompareExchange of coredll.dll, which
  * the Windows CE kernel makes atomic. Operations on 1 and 2 bytes change
@@ -185,7 +186,7 @@ DEFINE_SIZE(1, uint8_t)
 DEFINE_SIZE(2, uint16_t)
 DEFINE_SIZE(4, uint32_t)
 
-/* A full memory barrier. ARMv4 and ARMv5 Windows CE devices have one
+/* A full memory barrier. ARMv4, ARMv5 and SuperH Windows CE devices have one
  * processor, so only the compiler must not move memory operations. */
 void sync_synchronize(void) __asm__("__sync_synchronize");
 

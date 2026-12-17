@@ -8,14 +8,17 @@
 #                 wince-x86   Windows CE 5.0 and later on x86 (i486 and later)
 #                 wince-mips  Windows CE 5.0 and later on little-endian MIPS
 #                             (MIPSII and later, software floating point)
+#                 wince-sh3   Windows CE 5.0 and later on the SuperH SH-3
+#                 wince-sh4   Windows CE 5.0 and later on the SuperH SH-4
 #   OUTPUT        the sysroot directory
 #   BIN           directory with clang, llvm-ar, llvm-ranlib, llvm-dlltool,
 #                 llvm-nm and llvm-strip
 #   LLVM_SRC      clang-retro/llvm checkout (for compiler-rt)
 #   MINGW_SRC     mingw-w64 checkout (the Windows API headers only)
 #   PICOLIBC_SRC  clang-retro/picolibc checkout (with libos/win32)
-#   WIN32_SDK_SRC clang-retro/win32-sdk checkout (wince-mips only: the MIPS
-#                 part of the Windows headers)
+#   WIN32_SDK_SRC clang-retro/win32-sdk checkout (wince-mips, wince-sh3 and
+#                 wince-sh4 only: the MIPS and SuperH parts of the Windows
+#                 headers)
 #   WORK          build directory (default: ./build-sysroot-NAME)
 #
 # The sysroot has:
@@ -31,7 +34,9 @@ set -e
 name=${1:?usage: build-sysroot.sh NAME OUTPUT} out=${2:?}
 : "${BIN:?set BIN}" "${LLVM_SRC:?set LLVM_SRC}" "${MINGW_SRC:?set MINGW_SRC}" \
   "${PICOLIBC_SRC:?set PICOLIBC_SRC}"
-[ "$name" != wince-mips ] || : "${WIN32_SDK_SRC:?set WIN32_SDK_SRC}"
+case $name in
+wince-mips | wince-sh*) : "${WIN32_SDK_SRC:?set WIN32_SDK_SRC}" ;;
+esac
 here=$(cd "$(dirname "$0")" && pwd)
 case $name in
 wince-arm)
@@ -43,9 +48,21 @@ wince-x86)
 wince-mips)
   TARGET=mipsel-pc-wince5.0-gnu CPU=mips2 MACHINE=r4000 RTARCH=mipsel
   MINGW_HOST=i686-w64-mingw32 ;;
+# On SuperH, clang selects the CPU with -mcpu, not -march.
+wince-sh3)
+  TARGET=sh3-pc-wince5.0-gnu CPU=sh3 MACHINE=sh3 RTARCH=sh3
+  MINGW_HOST=i686-w64-mingw32 ;;
+wince-sh4)
+  TARGET=sh4-pc-wince5.0-gnu CPU=sh4 MACHINE=sh4 RTARCH=sh4
+  MINGW_HOST=i686-w64-mingw32 ;;
 *)
   echo "build-sysroot.sh: unknown sysroot $name" >&2
   exit 1 ;;
+esac
+# The option that selects the CPU.
+case $RTARCH in
+sh*) CPUFLAG=-mcpu=$CPU ;;
+*) CPUFLAG=-march=$CPU ;;
 esac
 WORK=${WORK:-$PWD/build-sysroot-$name}
 mkdir -p "$out" "$WORK"
@@ -64,12 +81,18 @@ mkdir -p "$WORK/headers"
     >/dev/null &&
   make install >/dev/null)
 cp -R "$WORK/headers-install/include" "$SYSROOT/include"
-# mingw-w64 has no MIPS headers. win32-sdk adds the MIPS part of winnt.h
-# (the context and the intrinsics) for Windows NT on MIPS; CE uses the
-# same part. This runs before the C library headers are removed,
-# because the script changes some of them.
-if [ "$RTARCH" = mipsel ]; then
-  SYSROOT=$SYSROOT ARCH=mips sh "$WIN32_SDK_SRC/scripts/fix-nt-risc-headers.sh"
+# mingw-w64 has no MIPS or SuperH headers. win32-sdk adds the MIPS part of
+# winnt.h (the context and the intrinsics) for Windows NT on MIPS; CE uses
+# the same part. win32-sdk also has the SuperH part for CE. This runs before
+# the C library headers are removed, because the script changes some of
+# them.
+case $RTARCH in
+mipsel) risc=mips ;;
+sh*) risc=sh ;;
+*) risc= ;;
+esac
+if [ -n "$risc" ]; then
+  SYSROOT=$SYSROOT ARCH=$risc sh "$WIN32_SDK_SRC/scripts/fix-nt-risc-headers.sh"
 fi
 keep=" _mingw.h _mingw_mac.h _mingw_secapi.h _mingw_unicode.h _mingw_off_t.h
  _mingw_stat64.h _bsd_types.h _timeval.h corecrt.h crtdefs.h excpt.h
@@ -95,14 +118,14 @@ llvm-dlltool -m $MACHINE -d "$here/defs/coredll.def" \
 cross=$WORK/cross-picolibc.txt
 cat >"$cross" <<EOF
 [binaries]
-c = ['$BIN/clang', '--target=$TARGET', '-march=$CPU', '-fuse-ld=lld', '-nostdlib', '-nostdlibinc', '-fno-auto-import']
+c = ['$BIN/clang', '--target=$TARGET', '$CPUFLAG', '-fuse-ld=lld', '-nostdlib', '-nostdlibinc', '-fno-auto-import']
 ar = '$BIN/llvm-ar'
 nm = '$BIN/llvm-nm'
 strip = '$BIN/llvm-strip'
 
 [host_machine]
 system = 'windows'
-cpu_family = '$(case $RTARCH in arm) echo arm ;; mipsel) echo mips ;; *) echo x86 ;; esac)'
+cpu_family = '$(case $RTARCH in arm) echo arm ;; mipsel) echo mips ;; sh*) echo sh ;; *) echo x86 ;; esac)'
 cpu = '$CPU'
 endian = 'little'
 
@@ -127,8 +150,8 @@ cmake -G Ninja -S "$LLVM_SRC/compiler-rt/lib/builtins" -B "$WORK/builtins" \
   -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER="$BIN/clang" -DCMAKE_ASM_COMPILER="$BIN/clang" \
   -DCMAKE_C_COMPILER_TARGET=$TARGET -DCMAKE_ASM_COMPILER_TARGET=$TARGET \
-  -DCMAKE_C_FLAGS="-march=$CPU --sysroot=$SYSROOT" \
-  -DCMAKE_ASM_FLAGS="-march=$CPU --sysroot=$SYSROOT" \
+  -DCMAKE_C_FLAGS="$CPUFLAG --sysroot=$SYSROOT" \
+  -DCMAKE_ASM_FLAGS="$CPUFLAG --sysroot=$SYSROOT" \
   -DCMAKE_AR="$BIN/llvm-ar" -DCMAKE_RANLIB="$BIN/llvm-ranlib" \
   -DCMAKE_NM="$BIN/llvm-nm" \
   -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
@@ -149,9 +172,9 @@ rm -rf "$WORK/runtime"
 mkdir -p "$WORK/runtime"
 for src in "$here"/runtime/*.c; do
   case $src in
-  */sync.c) [ "$RTARCH" = arm ] || continue ;;
+  */sync.c) case $RTARCH in arm | sh*) ;; *) continue ;; esac ;;
   esac
-  clang --target=$TARGET -march=$CPU --sysroot="$SYSROOT" -O2 -Wall \
+  clang --target=$TARGET $CPUFLAG --sysroot="$SYSROOT" -O2 -Wall \
     -ffreestanding -c "$src" -o "$WORK/runtime/$(basename "$src" .c).o"
 done
 rm -f "$SYSROOT/lib/libwince.a"

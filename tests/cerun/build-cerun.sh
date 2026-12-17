@@ -2,8 +2,9 @@
 # build-cerun.sh - builds cerun, the test loader for Windows CE programs.
 #
 # Usage: sh build-cerun.sh ARCH OUTPUT
-#   ARCH is arm, i386 or mipsel. Any clang with the target and ld.lld can
-#   build cerun (it needs no C library).
+#   ARCH is arm, i386, mipsel or sh4. Any clang with the target and ld.lld can
+#   build cerun (it needs no C library). The clang of Ubuntu has no SuperH target,
+#   so the sh4 build uses GCC (sh4-linux-gnu-gcc, or $SH_CC).
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 set -eu
@@ -18,6 +19,14 @@ arm) flags="--target=armv5te-unknown-linux-gnu -mabi=apcs-gnu -mfloat-abi=soft -
 i386) flags="--target=i386-unknown-linux-gnu -march=i586" ;;
 # The start-up code does not set $gp, so the MIPS build has no small data.
 mipsel) flags="--target=mipsel-unknown-linux-gnu -mips2 -mno-abicalls -fno-pic -G0" ;;
+sh4)
+  # GCC SuperH ABI, no FPU code. The Windows CE functions with more than four
+  # arguments have the home area words (HOME_AREA in cerun.c).
+  ${SH_CC:-sh4-linux-gnu-gcc} -m4-nofpu -ml -O2 -ffreestanding -fno-builtin \
+    -fno-stack-protector -fno-pic -no-pie -nostdlib -static \
+    -Wl,-Ttext-segment=0x60000000 -Wl,-z,noexecstack -Wall -Wextra \
+    -o "$out" "$here/cerun.c" -lgcc
+  exit 0 ;;
 *) echo "build-cerun.sh: unknown ARCH $arch" >&2; exit 2 ;;
 esac
 
