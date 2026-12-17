@@ -1,0 +1,50 @@
+# Fast checks for every pull request and push: shell and Python syntax, the
+# coredll list, and cerun, built for ARM and x86 and started under
+# qemu-user.
+name: check
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**/*.md', 'docs/**', '.docs/**', 'mkdocs.yml', '.github/workflows/docs.yml', 'LICENSE*']
+  pull_request:
+    paths-ignore: ['**/*.md', 'docs/**', '.docs/**', 'mkdocs.yml', '.github/workflows/docs.yml', 'LICENSE*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Shell syntax
+        run: |
+          for f in build-sysroot.sh scripts/*.sh tests/*.sh tests/cerun/*.sh; do
+            sh -n "$f"
+          done
+      - name: coredll.def has no duplicate names
+        run: |
+          dups=$(grep -v '^;\|^LIBRARY\|^EXPORTS\|^$' defs/coredll.def | sort | uniq -d)
+          if [ -n "$dups" ]; then echo "duplicates: $dups"; exit 1; fi
+      - name: Install clang, lld and qemu-user
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends clang lld qemu-user
+      - name: Build cerun
+        run: |
+          sh tests/cerun/build-cerun.sh arm /tmp/cerun-arm
+          sh tests/cerun/build-cerun.sh i386 /tmp/cerun-i386
+      - name: cerun starts and stops with exit code 125 without a program
+        run: |
+          for t in "qemu-arm /tmp/cerun-arm" "qemu-i386 /tmp/cerun-i386"; do
+            status=0
+            $t /nonexistent.exe || status=$?
+            test "$status" -eq 125
+          done

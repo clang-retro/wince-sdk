@@ -1,0 +1,59 @@
+#!/bin/sh
+# Compile the programs in tests/c/ for each Windows CE sysroot, run them with
+# cerun under qemu-user, and compare the output with the .expected files.
+#
+#   BIN       directory with the clang-retro clang (and the cfg files)
+#   SYSROOTS  directory with the sysroots (default: $BIN/../sysroots)
+#   ARCHS     the sysroots to test (default: "arm")
+#   OUT       output directory (default: ./tests-out)
+#
+# The exit code is the number of failed tests.
+set -e
+: "${BIN:?set BIN}"
+here=$(cd "$(dirname "$0")" && pwd)
+SYSROOTS=${SYSROOTS:-$BIN/../sysroots}
+ARCHS=${ARCHS:-arm}
+OUT=${OUT:-$PWD/tests-out}
+mkdir -p "$OUT"
+failed=0
+
+for arch in $ARCHS; do
+  case $arch in
+  arm) qemu=qemu-arm cerun_arch=arm ;;
+  x86) qemu=qemu-i386 cerun_arch=i386 ;;
+  *) echo "unknown arch $arch" >&2; exit 1 ;;
+  esac
+  sh "$here/cerun/build-cerun.sh" $cerun_arch "$OUT/cerun-$arch"
+  for src in "$here"/c/*.c; do
+    t=$(basename "$src" .c)
+    exe=$OUT/$t-$arch.exe
+    if ! "$BIN/clang" --config="$here/../cfg/wince-$arch.cfg" \
+        --sysroot="$SYSROOTS/wince-$arch" -Os -Wall "$src" -o "$exe" \
+        2>"$OUT/$t-$arch.log"; then
+      echo "FAIL $t ($arch): compile"
+      cat "$OUT/$t-$arch.log"
+      failed=$((failed + 1))
+      continue
+    fi
+    # The arguments, with the quotes of the shell.
+    set --
+    [ -f "$here/c/$t.args" ] && eval "set -- $(cat "$here/c/$t.args")"
+    # The tests run in the output directory, which cerun maps to "\". The
+    # output is standard output; the messages of cerun go to the .err file.
+    status=0
+    (cd "$OUT" && $qemu "$OUT/cerun-$arch" "$exe" "$@") >"$OUT/$t-$arch.out" \
+      2>"$OUT/$t-$arch.err" || status=$?
+    if [ $status -ne 0 ]; then
+      echo "FAIL $t ($arch): exit code $status"
+      cat "$OUT/$t-$arch.out" "$OUT/$t-$arch.err"
+      failed=$((failed + 1))
+    # Standard output is in text mode, with CR LF line ends.
+    elif ! tr -d '\r' <"$OUT/$t-$arch.out" | diff -u "$here/c/$t.expected" -; then
+      echo "FAIL $t ($arch): output"
+      failed=$((failed + 1))
+    else
+      echo "PASS $t ($arch)"
+    fi
+  done
+done
+exit $failed

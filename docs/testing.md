@@ -1,0 +1,50 @@
+# Testing with cerun
+
+`cerun` runs Windows CE programs on Linux. It is not an emulator of
+Windows CE. It is a small loader that supplies some functions of
+`coredll.dll`. It operates under `qemu-arm` for ARM programs and
+`qemu-i386` for x86 programs.
+
+## What cerun does
+
+1. It loads the program at its image base. If it cannot, it applies the
+   base relocations.
+2. It binds the imports of `coredll.dll` by name. An import that cerun
+   does not have gets a stub. The stub stops the program with a message.
+3. It calls the entry point with the arguments of `WinMain`.
+
+`cerun` gives these functions: files and directories, the heap,
+`VirtualAlloc`, critical sections, TLS, time, code pages (UTF-8 only),
+`GetStdioPathW` and `MessageBoxW`. `MessageBoxW` writes the caption and the
+text to standard output.
+
+File names start at the current directory of cerun: `\a\b.txt` is
+`./a/b.txt`.
+
+## Building cerun
+
+```sh
+sh tests/cerun/build-cerun.sh arm /tmp/cerun-arm
+sh tests/cerun/build-cerun.sh i386 /tmp/cerun-i386
+```
+
+The script uses clang and lld of the build machine. The result is a
+static Linux program.
+
+## Running a program
+
+```sh
+qemu-arm /tmp/cerun-arm hello.exe arg1 arg2
+```
+
+The exit code of cerun is the exit code of the program. cerun stops with
+exit code 125 if it cannot load the program.
+
+## The tests
+
+`tests/run-tests.sh` compiles the programs in `tests/c/`, runs them with
+cerun and compares the output with the `.expected` files.
+
+```sh
+BIN=$TC/bin SYSROOTS=$TC/sysroots sh tests/run-tests.sh
+```
