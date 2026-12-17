@@ -16,7 +16,8 @@ case $arch in
 # The ARM build uses APCS, the calling convention of Windows CE.
 arm) flags="--target=armv5te-unknown-linux-gnu -mabi=apcs-gnu -mfloat-abi=soft -marm" ;;
 i386) flags="--target=i386-unknown-linux-gnu -march=i586" ;;
-mipsel) flags="--target=mipsel-unknown-linux-gnu -mips2 -mno-abicalls -fno-pic" ;;
+# The start-up code does not set $gp, so the MIPS build has no small data.
+mipsel) flags="--target=mipsel-unknown-linux-gnu -mips2 -mno-abicalls -fno-pic -G0" ;;
 *) echo "build-cerun.sh: unknown ARCH $arch" >&2; exit 2 ;;
 esac
 

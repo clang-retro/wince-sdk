@@ -4,7 +4,7 @@
 #
 #   BIN       directory with the clang-retro clang (and the cfg files)
 #   SYSROOTS  directory with the sysroots (default: $BIN/../sysroots)
-#   ARCHS     the sysroots to test (default: "arm")
+#   ARCHS     the sysroots to test: arm, x86 and mips (default: "arm")
 #   OUT       output directory (default: ./tests-out)
 #
 # The exit code is the number of failed tests.
@@ -21,6 +21,7 @@ for arch in $ARCHS; do
   case $arch in
   arm) qemu=qemu-arm cerun_arch=arm ;;
   x86) qemu=qemu-i386 cerun_arch=i386 ;;
+  mips) qemu=qemu-mipsel cerun_arch=mipsel ;;
   *) echo "unknown arch $arch" >&2; exit 1 ;;
   esac
   sh "$here/cerun/build-cerun.sh" $cerun_arch "$OUT/cerun-$arch"

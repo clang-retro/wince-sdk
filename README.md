@@ -5,7 +5,8 @@
 The Windows CE SDK builds sysroots for clang from
 [clang-retro/llvm](https://github.com/clang-retro/llvm). The programs
 operate on Windows CE 5.0 and later and on Windows Mobile 5 and later.
-The SDK supports ARM (ARMv4T and later) and x86. The C library is
+The SDK supports ARM (ARMv4T and later), x86 and MIPS (MIPSII and
+later). The C library is
 [picolibc](https://github.com/clang-retro/picolibc), so programs import
 only `coredll.dll`.
 

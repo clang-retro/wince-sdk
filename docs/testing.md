@@ -2,8 +2,8 @@
 
 `cerun` runs Windows CE programs on Linux. It is not an emulator of
 Windows CE. It is a small loader that supplies some functions of
-`coredll.dll`. It operates under `qemu-arm` for ARM programs and
-`qemu-i386` for x86 programs.
+`coredll.dll`. It operates under `qemu-arm` for ARM programs,
+`qemu-i386` for x86 programs and `qemu-mipsel` for MIPS programs.
 
 ## What cerun does
 
