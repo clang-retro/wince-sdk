@@ -1,0 +1,28 @@
+# The documentation site: https://clang-retro.github.io/wince-sdk/
+# Build it with `pip install -r .docs/requirements.txt` and `mkdocs serve`.
+INHERIT: .docs/base.yml
+site_name: Windows CE SDK
+site_description: Windows CE and Windows Mobile programs with clang
+site_url: https://clang-retro.github.io/wince-sdk/
+repo_url: https://github.com/clang-retro/wince-sdk
+repo_name: clang-retro/wince-sdk
+edit_uri: ""
+hooks:
+  - .docs/hooks.py
+
+extra:
+  retro:
+    doxygen: .docs/Doxyfile
+    github: clang-retro/wince-sdk
+    branch: main
+    pages:
+      README.md: index.md
+      NOTICE.md: redistributing.md
+
+nav:
+  - "Home": index.md
+  - "Building the sysroot": sysroot.md
+  - "Writing programs": programs.md
+  - "The ABI": abi.md
+  - "Testing with cerun": testing.md
+  - "Redistributing": redistributing.md

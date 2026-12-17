@@ -1,0 +1,11 @@
+# Never commit Windows CE OS images, ROMs or files from Microsoft's SDKs:
+# they can't be redistributed.
+*.bin
+*.nb0
+*.nbf
+*.dio
+/build-sysroot-*/
+/sysroots/
+/tests-out/
+__pycache__/
+/site/

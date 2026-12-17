@@ -1,0 +1,10 @@
+# The API reference of the documentation site (api/), run by .docs/hooks.py
+# from the repository's root after `mkdocs build`.
+@INCLUDE               = .docs/Doxyfile.base
+PROJECT_NAME           = "Windows CE SDK"
+PROJECT_BRIEF          = "Windows CE and Windows Mobile programs with clang"
+INPUT                  = include \
+                         runtime \
+                         tests/cerun
+FILE_PATTERNS          = *.h *.c
+OPTIMIZE_OUTPUT_FOR_C  = YES

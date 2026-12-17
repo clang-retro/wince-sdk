@@ -1,0 +1,95 @@
+# Build the Windows CE sysroots with the nightly clang-retro toolchain and
+# run the C tests under cerun and qemu-user. Pull requests run this only
+# when they change the sysroot, its sources or the tests. Pushes to main
+# always run it.
+name: sysroot
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - 'build-sysroot.sh'
+      - 'scripts/**'
+      - 'include/**'
+      - 'runtime/**'
+      - 'defs/**'
+      - 'cfg/**'
+      - 'tests/**'
+      - '.github/workflows/sysroot.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sysroot-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MINGW_REPO: https://github.com/mingw-w64/mingw-w64
+  MINGW_SHA: 7ce22f6637cc93fd2eb37c8a645908c92bb80bbd
+
+jobs:
+  sysroot:
+    name: Build and test (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: wince-arm
+            arch: arm
+          - name: wince-x86
+            arch: x86
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          path: sdk
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          repository: clang-retro/picolibc
+          path: picolibc
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          repository: clang-retro/llvm
+          path: llvm
+          sparse-checkout: |
+            compiler-rt
+            cmake
+            llvm/cmake
+      - name: Get mingw-w64
+        run: |
+          git init -q mingw-w64
+          git -C mingw-w64 fetch -q --depth 1 "$MINGW_REPO" "$MINGW_SHA"
+          git -C mingw-w64 checkout -q FETCH_HEAD
+      - name: Install tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends clang lld qemu-user meson ninja-build cmake
+          curl -fsSL https://clang-retro.github.io/install.sh | sh -s -- -p "$HOME/clang-retro" win16
+      - name: Does the toolchain have the Windows CE targets?
+        id: wince
+        run: |
+          if "$HOME/clang-retro/bin/clang" --target=armv4t-pc-wince5.0-gnu -dM -E - </dev/null 2>/dev/null |
+              grep -q _WIN32_WCE; then
+            echo ok=true >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The nightly clang-retro toolchain has no Windows CE targets yet, so the sysroot is not built."
+          fi
+      - name: Build the sysroot
+        if: steps.wince.outputs.ok == 'true'
+        run: |
+          BIN=$HOME/clang-retro/bin LLVM_SRC=$PWD/llvm MINGW_SRC=$PWD/mingw-w64 \
+          PICOLIBC_SRC=$PWD/picolibc WORK=$PWD/work \
+            sh sdk/build-sysroot.sh ${{ matrix.name }} "$HOME/clang-retro/sysroots/${{ matrix.name }}" ||
+            { tail -50 work/*.log; exit 1; }
+      - name: Run the tests
+        if: steps.wince.outputs.ok == 'true'
+        run: |
+          BIN=$HOME/clang-retro/bin ARCHS=${{ matrix.arch }} OUT=$PWD/tests-out \
+            sh sdk/tests/run-tests.sh
