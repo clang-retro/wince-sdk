@@ -43,6 +43,8 @@ jobs:
             arch: arm
           - name: wince-x86
             arch: x86
+          - name: wince-mips
+            arch: mips
     steps:
       - uses: actions/checkout@v7
         with:
@@ -53,6 +55,12 @@ jobs:
           persist-credentials: false
           repository: clang-retro/picolibc
           path: picolibc
+      - uses: actions/checkout@v7
+        if: matrix.arch == 'mips'
+        with:
+          persist-credentials: false
+          repository: clang-retro/win32-sdk
+          path: win32-sdk
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -75,17 +83,18 @@ jobs:
       - name: Does the toolchain have the Windows CE targets?
         id: wince
         run: |
-          if "$HOME/clang-retro/bin/clang" --target=armv4t-pc-wince5.0-gnu -dM -E - </dev/null 2>/dev/null |
+          triple=$(sed -n 's/^--target=//p' sdk/cfg/${{ matrix.name }}.cfg)
+          if "$HOME/clang-retro/bin/clang" --target=$triple -dM -E - </dev/null 2>/dev/null |
               grep -q _WIN32_WCE; then
             echo ok=true >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::The nightly clang-retro toolchain has no Windows CE targets yet, so the sysroot is not built."
+            echo "::notice::The nightly clang-retro toolchain has no $triple target yet, so the sysroot is not built."
           fi
       - name: Build the sysroot
         if: steps.wince.outputs.ok == 'true'
         run: |
           BIN=$HOME/clang-retro/bin LLVM_SRC=$PWD/llvm MINGW_SRC=$PWD/mingw-w64 \
-          PICOLIBC_SRC=$PWD/picolibc WORK=$PWD/work \
+          PICOLIBC_SRC=$PWD/picolibc WIN32_SDK_SRC=$PWD/win32-sdk WORK=$PWD/work \
             sh sdk/build-sysroot.sh ${{ matrix.name }} "$HOME/clang-retro/sysroots/${{ matrix.name }}" ||
             { tail -50 work/*.log; exit 1; }
       - name: Run the tests

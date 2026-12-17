@@ -1,5 +1,5 @@
 # Fast checks for every pull request and push: shell and Python syntax, the
-# coredll list, and cerun, built for ARM and x86 and started under
+# coredll list, and cerun, built for ARM, x86 and MIPS and started under
 # qemu-user.
 name: check
 
@@ -41,9 +41,11 @@ jobs:
         run: |
           sh tests/cerun/build-cerun.sh arm /tmp/cerun-arm
           sh tests/cerun/build-cerun.sh i386 /tmp/cerun-i386
+          sh tests/cerun/build-cerun.sh mipsel /tmp/cerun-mipsel
       - name: cerun starts and stops with exit code 125 without a program
         run: |
-          for t in "qemu-arm /tmp/cerun-arm" "qemu-i386 /tmp/cerun-i386"; do
+          for t in "qemu-arm /tmp/cerun-arm" "qemu-i386 /tmp/cerun-i386" \
+              "qemu-mipsel /tmp/cerun-mipsel"; do
             status=0
             $t /nonexistent.exe || status=$?
             test "$status" -eq 125

@@ -6,6 +6,7 @@
 | --- | --- | --- | --- |
 | `wince-arm` | `armv4t-pc-wince5.0-gnu` | ARMv4T and later (ARMV4I) | Windows CE 5.0 to 7, Windows Mobile 5 to 6.5 |
 | `wince-x86` | `i486-pc-wince5.0-gnu` | i486 and later | Windows CE 5.0 to 7 |
+| `wince-mips` | `mipsel-pc-wince5.0-gnu` | MIPSII and later, little-endian | Windows CE 5.0 to 7 |
 
 ## What you must have
 
@@ -15,6 +16,9 @@
 - A mingw-w64 checkout, for the Windows API headers. Put it in
   `MINGW_SRC`. The script uses only the headers.
 - A clang-retro/picolibc checkout. Put it in `PICOLIBC_SRC`.
+- For `wince-mips` only: a clang-retro/win32-sdk checkout. Put it in
+  `WIN32_SDK_SRC`. The script uses its MIPS part of `winnt.h`, because
+  mingw-w64 has no MIPS headers.
 - `cmake`, `ninja`, `meson`, `make` and `python3`.
 
 ## Procedure

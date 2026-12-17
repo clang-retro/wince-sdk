@@ -6,12 +6,16 @@
 #   NAME          wince-arm   Windows CE 5.0 and later, Windows Mobile 5 and
 #                             later, on ARM (ARMv4T and later: ARMV4I)
 #                 wince-x86   Windows CE 5.0 and later on x86 (i486 and later)
+#                 wince-mips  Windows CE 5.0 and later on little-endian MIPS
+#                             (MIPSII and later, software floating point)
 #   OUTPUT        the sysroot directory
 #   BIN           directory with clang, llvm-ar, llvm-ranlib, llvm-dlltool,
 #                 llvm-nm and llvm-strip
 #   LLVM_SRC      clang-retro/llvm checkout (for compiler-rt)
 #   MINGW_SRC     mingw-w64 checkout (the Windows API headers only)
 #   PICOLIBC_SRC  clang-retro/picolibc checkout (with libos/win32)
+#   WIN32_SDK_SRC clang-retro/win32-sdk checkout (wince-mips only: the MIPS
+#                 part of the Windows headers)
 #   WORK          build directory (default: ./build-sysroot-NAME)
 #
 # The sysroot has:
@@ -27,6 +31,7 @@ set -e
 name=${1:?usage: build-sysroot.sh NAME OUTPUT} out=${2:?}
 : "${BIN:?set BIN}" "${LLVM_SRC:?set LLVM_SRC}" "${MINGW_SRC:?set MINGW_SRC}" \
   "${PICOLIBC_SRC:?set PICOLIBC_SRC}"
+[ "$name" != wince-mips ] || : "${WIN32_SDK_SRC:?set WIN32_SDK_SRC}"
 here=$(cd "$(dirname "$0")" && pwd)
 case $name in
 wince-arm)
@@ -34,6 +39,9 @@ wince-arm)
   MINGW_HOST=armv7-w64-mingw32 ;;
 wince-x86)
   TARGET=i486-pc-wince5.0-gnu CPU=i486 MACHINE=i386 RTARCH=i386
+  MINGW_HOST=i686-w64-mingw32 ;;
+wince-mips)
+  TARGET=mipsel-pc-wince5.0-gnu CPU=mips2 MACHINE=r4000 RTARCH=mipsel
   MINGW_HOST=i686-w64-mingw32 ;;
 *)
   echo "build-sysroot.sh: unknown sysroot $name" >&2
@@ -56,6 +64,13 @@ mkdir -p "$WORK/headers"
     >/dev/null &&
   make install >/dev/null)
 cp -R "$WORK/headers-install/include" "$SYSROOT/include"
+# mingw-w64 has no MIPS headers. win32-sdk adds the MIPS part of winnt.h
+# (the context and the intrinsics) for Windows NT on MIPS; CE uses the
+# same part. This runs before the C library headers are removed,
+# because the script changes some of them.
+if [ "$RTARCH" = mipsel ]; then
+  SYSROOT=$SYSROOT ARCH=mips sh "$WIN32_SDK_SRC/scripts/fix-nt-risc-headers.sh"
+fi
 keep=" _mingw.h _mingw_mac.h _mingw_secapi.h _mingw_unicode.h _mingw_off_t.h
  _mingw_stat64.h _bsd_types.h _timeval.h corecrt.h crtdefs.h excpt.h
  vadefs.h intrin.h _mingw_stdarg.h "
@@ -87,7 +102,7 @@ strip = '$BIN/llvm-strip'
 
 [host_machine]
 system = 'windows'
-cpu_family = '$( [ "$RTARCH" = arm ] && echo arm || echo x86 )'
+cpu_family = '$(case $RTARCH in arm) echo arm ;; mipsel) echo mips ;; *) echo x86 ;; esac)'
 cpu = '$CPU'
 endian = 'little'
 

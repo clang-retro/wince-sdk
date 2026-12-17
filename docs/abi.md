@@ -30,6 +30,10 @@ and the subsystem version of the program. Without a version, the value is
 | `ARMV4I`, `_ARMV4I_` | ARMv4T and later |
 | `x86`, `_X86_` | x86 only |
 | `_M_IX86` | x86 only: 500 |
+| `MIPS`, `_MIPS_` | MIPS only |
+| `_M_MRX000` | MIPS only: 4000 |
+| `MIPSII` or `MIPSIV` | MIPS only: the instruction set |
+| `_MIPS_FP_` | MIPS only, with `-mhard-float` |
 
 ## ARM
 
@@ -56,11 +60,21 @@ of the Microsoft structure layout.
   The headers make `__stdcall` the same as `__cdecl` on Windows CE.
 - The entry point of a DLL is `_DllMainCRTStartup`.
 
+## MIPS
+
+- The calling convention is o32, as on Windows NT on MIPS. Arguments go
+  in a0 to a3, then on the stack. The caller keeps 16 bytes of stack for
+  them.
+- 64-bit arguments start at an even-numbered register.
+- The default is MIPSII with software floating point. For a device with
+  an FPU, use `-mhard-float`. For MIPSIV, use `-march=mips4`.
+- There is no `.pdata` function table. Exceptions are SjLj.
+
 ## Executable files
 
 | Field | Value |
 | --- | --- |
-| Machine | `IMAGE_FILE_MACHINE_ARM` (0x1C0) on ARM, `IMAGE_FILE_MACHINE_I386` on x86 |
+| Machine | `IMAGE_FILE_MACHINE_ARM` (0x1C0) on ARM, `IMAGE_FILE_MACHINE_I386` on x86, `IMAGE_FILE_MACHINE_R4000` (0x166) on MIPS |
 | Subsystem | `IMAGE_SUBSYSTEM_WINDOWS_CE_GUI` (9) |
 | Subsystem version | The version of the triple |
 | Image base of programs | 0x10000 |
