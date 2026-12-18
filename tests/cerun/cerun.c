@@ -3,7 +3,7 @@
  *
  * cerun loads a Windows CE PE program, gives it the coredll.dll functions in
  * the table at the end of this file, and calls its entry point. It runs
- * under qemu-user (qemu-arm, qemu-i386 or qemu-mipsel), so the tests need no
+ * under qemu-user (qemu-arm, qemu-i386, qemu-mipsel or qemu-sh4), so the tests need no
  * Windows CE device, emulator image or other file from Microsoft.
  *
  * cerun does not link a C library: the functions here use the calling
@@ -21,6 +21,23 @@
 #include "sys.h"
 
 #include <stdarg.h>
+
+/* Windows CE on SuperH: the caller keeps a 16-byte home area for the first
+   four arguments, so the fifth argument is at offset 16 of the stack. The
+   GCC ABI of cerun reads the fifth argument at offset 0. HOME_AREA adds four
+   unused words after the fourth argument of each function that has more
+   than four arguments, so that the other arguments are at the correct
+   offsets. The other processors need nothing. */
+#if defined(__sh__)
+#define HOME_UNUSED __attribute__((unused))
+#define HOME_AREA                                                              \
+  , u32 home0 HOME_UNUSED, u32 home1 HOME_UNUSED, u32 home2 HOME_UNUSED,       \
+      u32 home3 HOME_UNUSED
+#define HOME_ARGS , 0, 0, 0, 0
+#else
+#define HOME_AREA
+#define HOME_ARGS
+#endif
 
 typedef u16 wchar;
 
@@ -285,6 +302,8 @@ static void wr32(u8 *p, u32 v) {
 static const u32 machines[] = {0x1c0, 0x1c2, 0};
 #elif defined(__i386__)
 static const u32 machines[] = {0x14c, 0};
+#elif defined(__sh__)
+static const u32 machines[] = {0x1a2, 0x1a3, 0x1a6, 0};
 #else
 static const u32 machines[] = {0x166, 0x266, 0x366, 0x466, 0};
 #endif
@@ -715,7 +734,7 @@ static int SetStdioPathW(u32 id, const wchar *path) {
 }
 
 /** Opens a file or one of the standard streams. */
-static void *CreateFileW(const wchar *name, u32 access, u32 share, void *sa,
+static void *CreateFileW(const wchar *name, u32 access, u32 share, void *sa HOME_AREA,
                          u32 disp, u32 attrs, void *tmpl) {
   (void)share, (void)sa, (void)attrs, (void)tmpl;
   for (int i = 0; i < 3; i++)
@@ -764,7 +783,7 @@ static int CloseHandle(void *h) {
 }
 
 /** Reads from a handle. */
-static int ReadFile(void *h, void *buf, u32 n, u32 *done, void *ov) {
+static int ReadFile(void *h, void *buf, u32 n, u32 *done HOME_AREA, void *ov) {
   (void)ov;
   s32 r = sys3(NR_read, handle_fd(h), buf, n);
   if (r < 0) {
@@ -777,7 +796,7 @@ static int ReadFile(void *h, void *buf, u32 n, u32 *done, void *ov) {
 }
 
 /** Writes all of a buffer to a handle. */
-static int WriteFile(void *h, const void *buf, u32 n, u32 *done, void *ov) {
+static int WriteFile(void *h, const void *buf, u32 n, u32 *done HOME_AREA, void *ov) {
   (void)ov;
   s32 fd = handle_fd(h), total = 0;
   while ((u32)total < n) {
@@ -892,7 +911,7 @@ static u32 GetFileAttributesW(const wchar *name) {
 }
 
 /** Converts a string to UTF-16. Code page 0 (ANSI) is UTF-8 here too. */
-static int MultiByteToWideChar(u32 cp, u32 flags, const char *s, s32 n,
+static int MultiByteToWideChar(u32 cp, u32 flags, const char *s, s32 n HOME_AREA,
                                wchar *out, s32 cap) {
   (void)cp, (void)flags;
   usize len = n < 0 ? str_len(s) + 1 : (usize)n;
@@ -908,7 +927,7 @@ static int MultiByteToWideChar(u32 cp, u32 flags, const char *s, s32 n,
 }
 
 /** Converts UTF-16 to a string. Code page 0 (ANSI) is UTF-8 here too. */
-static int WideCharToMultiByte(u32 cp, u32 flags, const wchar *w, s32 n,
+static int WideCharToMultiByte(u32 cp, u32 flags, const wchar *w, s32 n HOME_AREA,
                                char *out, s32 cap, const char *def,
                                int *used) {
   (void)cp, (void)flags, (void)def;
@@ -989,7 +1008,7 @@ static int TerminateProcess(void *process, u32 code) {
 static void ExitThread(u32 code) { sys1(NR_exit_group, code); }
 
 /** Fails: cerun runs one thread. */
-static void *CreateThread(void *sa, usize stack, void *fn, void *arg,
+static void *CreateThread(void *sa, usize stack, void *fn, void *arg HOME_AREA,
                           u32 flags, u32 *id) {
   (void)sa, (void)stack, (void)fn, (void)arg, (void)flags, (void)id;
   last_error = 50; /* ERROR_NOT_SUPPORTED */
@@ -1127,7 +1146,7 @@ static int GetFileInformationByHandle(void *h, u32 *info) {
      stat64 of each architecture. */
 #if defined(__mips__)
   u32 mode = st[6], size_lo = st[14], size_hi = st[15], mtime = st[18];
-#elif defined(__i386__)
+#elif defined(__i386__) || defined(__sh__)
   u32 mode = st[4], size_lo = st[11], size_hi = st[12], mtime = st[18];
 #else
   u32 mode = st[4], size_lo = st[12], size_hi = st[13], mtime = st[20];
@@ -1154,7 +1173,7 @@ static int SetEndOfFile(void *h) {
     return 0;
   }
   u32 pos = SetFilePointer(h, 0, &zero, 1);
-#if defined(__i386__)
+#if defined(__i386__) || defined(__sh__)
   s32 r = sys6(NR_ftruncate64, fd, (s32)pos, zero, 0, 0, 0);
 #else
   /* ARM EABI and MIPS o32 put 64-bit arguments in an even register pair. */
@@ -1241,7 +1260,7 @@ static int fill_find_data(const char *dir, const char *name, u32 *data) {
     return 0;
 #if defined(__mips__)
   u32 mode = st[6], size_lo = st[14], size_hi = st[15], mtime = st[18];
-#elif defined(__i386__)
+#elif defined(__i386__) || defined(__sh__)
   u32 mode = st[4], size_lo = st[11], size_hi = st[12], mtime = st[18];
 #else
   u32 mode = st[4], size_lo = st[12], size_hi = st[13], mtime = st[20];
@@ -1364,7 +1383,7 @@ static int GetDiskFreeSpaceExW(const wchar *root, u64 *avail, u64 *total,
 }
 
 /** Fails: cerun runs one program. */
-static int CreateProcessW(const wchar *app, wchar *cmd, void *psa, void *tsa,
+static int CreateProcessW(const wchar *app, wchar *cmd, void *psa, void *tsa HOME_AREA,
                           int inherit, u32 flags, void *env, const wchar *dir,
                           void *si, void *pi) {
   (void)app, (void)cmd, (void)psa, (void)tsa, (void)inherit, (void)flags;
@@ -1453,7 +1472,8 @@ static const struct stub coredll[] = {
 /* ---------------------------------------------------------------------- */
 
 /* The entry point of a Windows CE program gets the arguments of WinMain. */
-typedef int (*entry_fn)(void *instance, void *prev, wchar *cmdline, int show);
+typedef int (*entry_fn)(void *instance, void *prev, wchar *cmdline,
+                        int show HOME_AREA);
 
 /** Loads the program in argv[1] and runs it with the other arguments. */
 int cerun_main(int argc, char **argv) {
@@ -1488,7 +1508,9 @@ int cerun_main(int argc, char **argv) {
       cmd[n++] = '"';
   }
   cmd[n] = 0;
-  return entry(image, 0, cmd, 5 /* SW_SHOW */);
+  /* HOME_ARGS gives the home area of SuperH: the entry point can write
+     its register arguments there. */
+  return entry(image, 0, cmd, 5 /* SW_SHOW */ HOME_ARGS);
 }
 
 /** Is the first code that runs: gets argc and argv from the stack. */
@@ -1518,4 +1540,12 @@ __asm__(".text\n.globl __start\n.set noreorder\n__start:\n"
         "  la $25, cerun_start\n"
         "  jalr $25\n"
         "  nop\n");
+#elif defined(__sh__)
+__asm__(".text\n.globl _start\n_start:\n"
+        "  mov r15, r4\n"
+        "  mov.l 1f, r0\n"
+        "  jsr @r0\n"
+        "  nop\n"
+        "  .balign 4\n"
+        "1: .long cerun_start\n");
 #endif

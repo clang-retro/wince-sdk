@@ -4,7 +4,8 @@
  * cerun runs on Linux under qemu-user (or on a Linux machine with the same
  * processor). It does not link a C library, because a C library for Linux
  * uses another calling convention than Windows CE on ARM. This file has the
- * few system calls that cerun uses, for ARM (EABI), i386 and MIPS (o32).
+ * few system calls that cerun uses, for ARM (EABI), i386, MIPS (o32) and
+ * SuperH.
  *
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
@@ -92,6 +93,32 @@ static inline s32 sys6(s32 nr, s32 a, s32 b, s32 c, s32 d, s32 e, s32 f) {
                    : "memory", "$1", "$3", "$8", "$9", "$10", "$11", "$12",
                      "$13", "$14", "$15", "$24", "$25", "hi", "lo");
   return a3 ? -v0 : v0;
+}
+#elif defined(__sh__)
+/* The SuperH numbers are the i386 numbers. */
+enum {
+  NR_read = 3, NR_write = 4, NR_open = 5, NR_close = 6, NR_unlink = 10,
+  NR_rename = 38, NR_mkdir = 39, NR_rmdir = 40, NR_munmap = 91,
+  NR_mprotect = 125, NR_llseek = 140, NR_nanosleep = 162, NR_mmap2 = 192,
+  NR_fstat64 = 197, NR_stat64 = 195, NR_exit_group = 252,
+  NR_clock_gettime = 265, NR_ftruncate64 = 194, NR_getdents64 = 220,
+};
+
+/* Does one system call with up to six arguments (number in r3, arguments
+   in r4-r7, r0 and r1, result in r0). */
+static inline s32 sys6(s32 nr, s32 a, s32 b, s32 c, s32 d, s32 e, s32 f) {
+  register s32 r3 __asm__("r3") = nr;
+  register s32 r4 __asm__("r4") = a;
+  register s32 r5 __asm__("r5") = b;
+  register s32 r6 __asm__("r6") = c;
+  register s32 r7 __asm__("r7") = d;
+  register s32 r0 __asm__("r0") = e;
+  register s32 r1 __asm__("r1") = f;
+  __asm__ volatile("trapa #0x16"
+                   : "+r"(r0)
+                   : "r"(r3), "r"(r4), "r"(r5), "r"(r6), "r"(r7), "r"(r1)
+                   : "memory");
+  return r0;
 }
 #else
 #error "cerun: unsupported processor"

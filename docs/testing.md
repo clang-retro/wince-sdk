@@ -3,7 +3,8 @@
 `cerun` runs Windows CE programs on Linux. It is not an emulator of
 Windows CE. It is a small loader that supplies some functions of
 `coredll.dll`. It operates under `qemu-arm` for ARM programs,
-`qemu-i386` for x86 programs and `qemu-mipsel` for MIPS programs.
+`qemu-i386` for x86 programs, `qemu-mipsel` for MIPS programs and
+`qemu-sh4` for SH-3 and SH-4 programs.
 
 ## What cerun does
 
@@ -26,10 +27,15 @@ File names start at the current directory of cerun: `\a\b.txt` is
 ```sh
 sh tests/cerun/build-cerun.sh arm /tmp/cerun-arm
 sh tests/cerun/build-cerun.sh i386 /tmp/cerun-i386
+sh tests/cerun/build-cerun.sh sh4 /tmp/cerun-sh4
 ```
 
 The script uses clang and lld of the build machine. The result is a
-static Linux program.
+static Linux program. For `sh4`, the script uses `sh4-linux-gnu-gcc`
+(Ubuntu package `gcc-sh4-linux-gnu`), because the clang of the build
+machine has no SuperH target. Set `SH_CC` to use a different compiler.
+The SH-4 version of cerun has no FPU instructions, so it also runs SH-3
+programs.
 
 ## Running a program
 
