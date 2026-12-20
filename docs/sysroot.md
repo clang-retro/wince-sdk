@@ -14,7 +14,8 @@
 
 - The clang-retro LLVM tools: `clang`, `llvm-ar`, `llvm-ranlib`,
   `llvm-dlltool`, `llvm-nm` and `llvm-strip`. Put the directory in `BIN`.
-- A clang-retro/llvm checkout, for compiler-rt. Put it in `LLVM_SRC`.
+- A clang-retro/llvm checkout, for compiler-rt and the C++ libraries.
+  Put it in `LLVM_SRC`. Use the commit of the LLVM tools.
 - A mingw-w64 checkout, for the Windows API headers. Put it in
   `MINGW_SRC`. The script uses only the headers.
 - A clang-retro/picolibc checkout. Put it in `PICOLIBC_SRC`.
@@ -63,4 +64,7 @@ directory.
    use the C headers of picolibc.
 6. The script builds `libwince.a` from `runtime/`. On ARM and SuperH,
    this library has the `__sync_*` atomic routines.
-7. The script copies the licence files to `share/licenses/`.
+7. `scripts/build-cxx.sh` builds libc++, libc++abi and libunwind and
+   installs them in `lib/` and `include/c++/v1/`. Refer to
+   [Writing programs](programs.md#c).
+8. The script copies the licence files to `share/licenses/`.

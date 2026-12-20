@@ -14,6 +14,8 @@
 #    __cdecl on Windows CE.
 #  - YieldProcessor and MemoryBarrier do not use DMB, which ARMv4 and ARMv5
 #    do not have.
+#  - WIN32_FIND_DATAW has the Windows CE layout.
+#  - mbstate_t is the type of picolibc.
 set -e
 inc=${1:?usage: fix-headers-ce.sh INCLUDE}
 
@@ -89,4 +91,39 @@ sub "$inc/winnt.h" \
 #else
 #define YieldProcessor() __asm__ __volatile__("dmb ishst\n\tyield":::"memory")
 #define MemoryBarrier() __asm__ __volatile__("dmb":::"memory")
+#endif'
+
+# The C library is picolibc. mbstate_t is the type of picolibc, as in the
+# win32-picolibc sysroot of win32-sdk. stralign.h calls _wcsicmp and
+# wcscpy, which picolibc declares in wchar.h. Without these changes, a
+# program that includes windows.h and a C library header does not compile.
+sub "$inc/corecrt.h" '#if defined(_UCRT) || defined(__LARGE_MBSTATE_T)
+  typedef struct _Mbstatet {
+    unsigned long _Wchar;
+    unsigned short _Byte, _State;
+  } _Mbstatet;
+  typedef _Mbstatet mbstate_t;
+#else
+  typedef int mbstate_t;
+#endif' '#include <sys/_types.h>
+  typedef __mbstate_t mbstate_t;'
+sub "$inc/stralign.h" '#define __STRALIGN_H_' '#define __STRALIGN_H_
+#include <wchar.h> /* picolibc: _wcsicmp and wcscpy */'
+
+# WIN32_FIND_DATAW of Windows CE has the object identifier (dwOID) of the
+# object store after the size, and no short name. FindFirstFileW and
+# FindNextFileW of coredll.dll fill this form.
+sub "$inc/minwinbase.h" '    DWORD nFileSizeLow;
+    DWORD dwReserved0;
+    DWORD dwReserved1;
+    WCHAR cFileName[MAX_PATH];
+    WCHAR cAlternateFileName[14];' '    DWORD nFileSizeLow;
+#ifdef _WIN32_WCE
+    DWORD dwOID;
+    WCHAR cFileName[MAX_PATH];
+#else
+    DWORD dwReserved0;
+    DWORD dwReserved1;
+    WCHAR cFileName[MAX_PATH];
+    WCHAR cAlternateFileName[14];
 #endif'

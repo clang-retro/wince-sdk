@@ -48,8 +48,11 @@ exit code 125 if it cannot load the program.
 
 ## The tests
 
-`tests/run-tests.sh` compiles the programs in `tests/c/`, runs them with
-cerun and compares the output with the `.expected` files.
+`tests/run-tests.sh` compiles the programs in `tests/c/` and
+`tests/cxx/`, runs them with cerun and compares the output with the
+`.expected` files. It compiles the C++ programs with `clang++
+-std=c++2c`. If a sysroot has no `lib/libc++.a`, the script does not
+compile the C++ programs for it.
 
 ```sh
 BIN=$TC/bin SYSROOTS=$TC/sysroots sh tests/run-tests.sh

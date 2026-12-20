@@ -13,7 +13,8 @@
 #   OUTPUT        the sysroot directory
 #   BIN           directory with clang, llvm-ar, llvm-ranlib, llvm-dlltool,
 #                 llvm-nm and llvm-strip
-#   LLVM_SRC      clang-retro/llvm checkout (for compiler-rt)
+#   LLVM_SRC      clang-retro/llvm checkout (for compiler-rt and the C++
+#                 libraries)
 #   MINGW_SRC     mingw-w64 checkout (the Windows API headers only)
 #   PICOLIBC_SRC  clang-retro/picolibc checkout (with libos/win32)
 #   WIN32_SDK_SRC clang-retro/win32-sdk checkout (wince-mips, wince-sh3 and
@@ -25,8 +26,10 @@
 #   include/      the mingw-w64 Windows API headers, changed for Windows CE
 #                 (scripts/fix-headers-ce.sh), and picolibc's C headers
 #   lib/          libcoredll.a (from defs/coredll.def), libc.a and libm.a
-#                 (picolibc), libwince.a (runtime/) and the compiler-rt
-#                 builtins
+#                 (picolibc), libwince.a (runtime/), the compiler-rt
+#                 builtins, and libc++.a, libc++abi.a and libunwind.a
+#                 (scripts/build-cxx.sh)
+#   include/c++/v1/  the libc++ headers
 #   share/licenses/  the licences of the parts
 #
 # Use it with the files in cfg/ (refer to docs/sysroot.md).
@@ -181,7 +184,11 @@ rm -f "$SYSROOT/lib/libwince.a"
 set -- "$WORK"/runtime/*.o
 [ -f "$1" ] && llvm-ar rcs "$SYSROOT/lib/libwince.a" "$@"
 
-# 6. The licences.
+# 6. The C++ libraries: libc++, libc++abi and libunwind.
+WORK=$WORK/cxx BIN=$BIN LLVM_SRC=$LLVM_SRC \
+  sh "$here/scripts/build-cxx.sh" "$TARGET" "$CPUFLAG" "$SYSROOT"
+
+# 7. The licences.
 mkdir -p "$SYSROOT/share/licenses/mingw-w64"
 cp "$here/LICENSE" "$SYSROOT/share/licenses/wince-sdk-LICENSE"
 cp "$MINGW_SRC/DISCLAIMER.PD" "$MINGW_SRC/COPYING" \

@@ -598,11 +598,6 @@ static u32 GetTickCount(void) {
   return (u32)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-/** Waits ms milliseconds. */
-static void Sleep(u32 ms) {
-  struct l_timespec ts = {(s32)(ms / 1000), (s32)(ms % 1000) * 1000000};
-  sys2(NR_nanosleep, &ts, 0);
-}
 
 /** Fills a SYSTEMTIME with the time in UTC. */
 static void GetSystemTime(u16 *st) {
@@ -768,8 +763,12 @@ static void *CreateFileW(const wchar *name, u32 access, u32 share, void *sa HOME
   return new_handle(fd);
 }
 
-/** Closes a handle and its Linux descriptor. */
+static int close_object(void *h);
+
+/** Closes a handle: a synchronization object, or a Linux descriptor. */
 static int CloseHandle(void *h) {
+  if (close_object(h))
+    return 1;
   u32 i = ((u32)h - HANDLE_BASE) / 4;
   s32 fd = handle_fd(h);
   if (fd < 0) {
@@ -945,14 +944,431 @@ static int WideCharToMultiByte(u32 cp, u32 flags, const wchar *w, s32 n HOME_ARE
   return need;
 }
 
-static void *tls_slots[64];
+/* ---------------------------------------------------------------------- */
+/* Threads, synchronization objects and TLS.                               */
+/* ---------------------------------------------------------------------- */
+
+/*
+ * cerun runs the threads of the program one at a time (cooperative
+ * threads). A thread runs until it waits: in WaitForSingleObject, Sleep,
+ * EnterCriticalSection of a section that another thread owns, or when it
+ * ends. Then the next thread that is ready runs. cerun_switch saves the
+ * callee-saved registers of the thread on its stack and changes stacks.
+ *
+ * The kernel data page of Windows CE (at 0xffffc800 on ARM, otherwise
+ * 0x5800) has the identifier of the current thread. cerun maps the page and
+ * writes the identifier at each change of thread.
+ */
+
+#define MAX_THREADS 32
+#define THREAD_STACK (256 * 1024)
+#define WAIT_TIMEOUT 0x102u
+#define INFINITE 0xffffffffu
+
+struct thread {
+  u32 sp;           /* the saved stack pointer of a thread that does not run */
+  int used;         /* the slot is in use */
+  int done;         /* the thread ended */
+  u32 id;           /* the thread identifier */
+  u32 exit_code;    /* the exit code, when done */
+  u32 (*fn)(void *arg HOME_AREA); /* the thread function */
+  void *arg;        /* its argument */
+  void *stack;      /* the stack (0 for the main thread) */
+  void *tls[64];    /* the TLS slots */
+};
+
+static struct thread threads[MAX_THREADS];
+static struct thread *cur = &threads[0];
 static u64 tls_used = 0xf; /* Windows CE keeps the first slots for itself */
+static u32 progress;        /* changes when a waiting thread can continue */
+
+void cerun_switch(u32 *save_sp, u32 new_sp);
+
+#if defined(__arm__)
+__asm__(".text\n.globl cerun_switch\n.type cerun_switch,%function\n"
+        "cerun_switch:\n"
+        "  push {r4-r11, lr}\n"
+        "  str sp, [r0]\n"
+        "  mov sp, r1\n"
+        "  pop {r4-r11, pc}\n");
+#define SWITCH_WORDS 9 /* r4-r11, lr */
+#elif defined(__i386__)
+__asm__(".text\n.globl cerun_switch\n"
+        "cerun_switch:\n"
+        "  mov 4(%esp), %eax\n"
+        "  mov 8(%esp), %edx\n"
+        "  push %ebp\n  push %ebx\n  push %esi\n  push %edi\n"
+        "  mov %esp, (%eax)\n"
+        "  mov %edx, %esp\n"
+        "  pop %edi\n  pop %esi\n  pop %ebx\n  pop %ebp\n"
+        "  ret\n");
+#define SWITCH_WORDS 5 /* edi, esi, ebx, ebp, return address */
+#elif defined(__mips__)
+__asm__(".text\n.globl cerun_switch\n.set push\n.set noreorder\n"
+        "cerun_switch:\n"
+        "  addiu $sp, $sp, -40\n"
+        "  sw $16, 0($sp)\n  sw $17, 4($sp)\n  sw $18, 8($sp)\n"
+        "  sw $19, 12($sp)\n  sw $20, 16($sp)\n  sw $21, 20($sp)\n"
+        "  sw $22, 24($sp)\n  sw $23, 28($sp)\n  sw $30, 32($sp)\n"
+        "  sw $31, 36($sp)\n"
+        "  sw $sp, 0($4)\n"
+        "  move $sp, $5\n"
+        "  lw $16, 0($sp)\n  lw $17, 4($sp)\n  lw $18, 8($sp)\n"
+        "  lw $19, 12($sp)\n  lw $20, 16($sp)\n  lw $21, 20($sp)\n"
+        "  lw $22, 24($sp)\n  lw $23, 28($sp)\n  lw $30, 32($sp)\n"
+        "  lw $31, 36($sp)\n"
+        "  jr $31\n"
+        "  addiu $sp, $sp, 40\n"
+        ".set pop\n");
+#define SWITCH_WORDS 10 /* s0-s7, fp, ra */
+#elif defined(__sh__)
+__asm__(".text\n.globl cerun_switch\n"
+        "cerun_switch:\n"
+        "  sts.l pr, @-r15\n"
+        "  mov.l r14, @-r15\n  mov.l r13, @-r15\n  mov.l r12, @-r15\n"
+        "  mov.l r11, @-r15\n  mov.l r10, @-r15\n  mov.l r9, @-r15\n"
+        "  mov.l r8, @-r15\n"
+        "  sts.l mach, @-r15\n  sts.l macl, @-r15\n"
+        "  mov.l r15, @r4\n"
+        "  mov r5, r15\n"
+        "  lds.l @r15+, macl\n  lds.l @r15+, mach\n"
+        "  mov.l @r15+, r8\n  mov.l @r15+, r9\n  mov.l @r15+, r10\n"
+        "  mov.l @r15+, r11\n  mov.l @r15+, r12\n  mov.l @r15+, r13\n"
+        "  mov.l @r15+, r14\n"
+        "  lds.l @r15+, pr\n"
+        "  rts\n"
+        "  nop\n");
+#define SWITCH_WORDS 10 /* macl, mach, r8-r14, pr */
+#endif
+
+#if defined(__arm__)
+#define KDATA_PAGE 0xffffc000u
+#else
+#define KDATA_PAGE 0x00005000u
+#endif
+#define KDATA_CURTHREAD (KDATA_PAGE + 0x800 + 0x004 + 4)
+#define KDATA_CURPROC (KDATA_PAGE + 0x800 + 0x004 + 8)
+
+static int kdata_mapped;
+
+/** Maps the kernel data page and sets the process and thread identifiers. */
+static void init_threads(void) {
+  threads[0].used = 1;
+  threads[0].id = 0x100;
+  kdata_mapped = map_mem(KDATA_PAGE, 4096, 1) != 0;
+  if (kdata_mapped) {
+    *(volatile u32 *)KDATA_CURPROC = 0x42;
+    *(volatile u32 *)KDATA_CURTHREAD = cur->id;
+  }
+}
+
+/** Runs thread t: saves the current thread and continues t. */
+static void run_thread(struct thread *t) {
+  struct thread *old = cur;
+  if (t == old)
+    return;
+  cur = t;
+  if (kdata_mapped)
+    *(volatile u32 *)KDATA_CURTHREAD = t->id;
+  cerun_switch(&old->sp, t->sp);
+}
+
+/** Returns the next thread after the current one that has not ended, or 0. */
+static struct thread *next_thread(void) {
+  int i = (int)(cur - threads);
+  for (int n = 1; n < MAX_THREADS; n++) {
+    struct thread *t = &threads[(i + n) % MAX_THREADS];
+    if (t->used && !t->done)
+      return t;
+  }
+  return 0;
+}
+
+static int timed_waits; /* the threads in a wait with a time limit */
+
+/** Waits until ready(obj) is true or ms milliseconds pass. Other threads
+    run while the current one waits. Returns 1 when ready, 0 on timeout. A
+    wait for ever that no thread can end stops cerun. */
+static int wait_for(int (*ready)(void *), void *obj, u32 ms) {
+  u32 start = GetTickCount();
+  u32 seen = progress;
+  int rounds = 0, result = 1;
+  if (ms != INFINITE)
+    timed_waits++;
+  while (!ready(obj)) {
+    if (ms != INFINITE && GetTickCount() - start >= ms) {
+      result = 0;
+      break;
+    }
+    struct thread *t = next_thread();
+    if (t)
+      run_thread(t);
+    if (progress != seen) {
+      seen = progress;
+      rounds = 0;
+      continue;
+    }
+    /* All of the threads ran without a change. Only time can help: if no
+       thread waits with a time limit, no thread can end the wait. */
+    if (t && ++rounds <= 2 * MAX_THREADS)
+      continue;
+    if (!timed_waits)
+      fail("deadlock: all of the threads wait for ever", 0);
+    struct l_timespec ts = {0, 1000000};
+    sys2(NR_nanosleep, &ts, 0);
+  }
+  if (ms != INFINITE)
+    timed_waits--;
+  if (result)
+    progress++;
+  return result;
+}
+
+/** Ends the current thread with an exit code and runs another thread. */
+static void __attribute__((noreturn)) end_thread(u32 code) {
+  cur->done = 1;
+  cur->exit_code = code;
+  progress++;
+  struct thread *t = next_thread();
+  if (!t)
+    sys1(NR_exit_group, code);
+  /* The stack of an ended thread stays: the thread does not run again. */
+  run_thread(t);
+  fail("an ended thread ran", 0);
+}
+
+/** Is the first code of a new thread: calls its function, then ends it. */
+static void __attribute__((noreturn, used)) thread_start(void) {
+  end_thread(cur->fn(cur->arg HOME_ARGS));
+}
+
+/* The synchronization objects: events, semaphores and threads. Their
+   handles are OBJ_BASE + 4 * index. */
+#define MAX_OBJECTS 256
+#define OBJ_BASE 0x100000u
+enum { OBJ_FREE, OBJ_EVENT, OBJ_SEMAPHORE, OBJ_THREAD };
+
+struct object {
+  int kind;
+  int manual;       /* an event that stays signalled until a reset */
+  s32 count;        /* event: 1 when signalled; semaphore: the count */
+  s32 max;          /* semaphore: the largest count */
+  struct thread *thread; /* thread: the thread */
+};
+
+static struct object objects[MAX_OBJECTS];
+
+/** Returns the object of a handle, or 0. */
+static struct object *handle_object(void *h) {
+  u32 i = ((u32)h - OBJ_BASE) / 4;
+  if ((u32)h < OBJ_BASE || i >= MAX_OBJECTS || objects[i].kind == OBJ_FREE)
+    return 0;
+  return &objects[i];
+}
+
+/** Makes an object of a kind. Returns it, or 0. */
+static struct object *new_object(int kind) {
+  for (u32 i = 0; i < MAX_OBJECTS; i++)
+    if (objects[i].kind == OBJ_FREE) {
+      objects[i] = (struct object){kind, 0, 0, 0, 0};
+      return &objects[i];
+    }
+  last_error = 8; /* ERROR_NOT_ENOUGH_MEMORY */
+  return 0;
+}
+
+/** Returns the handle of an object. */
+static void *object_handle(struct object *o) {
+  return (void *)(OBJ_BASE + (u32)(o - objects) * 4);
+}
+
+/** Makes a thread that runs fn(arg). */
+static void *CreateThread(void *sa, usize stack, void *fn, void *arg HOME_AREA,
+                          u32 flags, u32 *id) {
+  (void)sa, (void)stack, (void)flags;
+  struct thread *t = 0;
+  for (int i = 1; i < MAX_THREADS && !t; i++)
+    if (!threads[i].used)
+      t = &threads[i];
+  u8 *mem = t ? map_mem(0, THREAD_STACK, 0) : 0;
+  struct object *o = mem ? new_object(OBJ_THREAD) : 0;
+  if (!o) {
+    if (mem)
+      sys2(NR_munmap, mem, THREAD_STACK);
+    last_error = 8; /* ERROR_NOT_ENOUGH_MEMORY */
+    return 0;
+  }
+  static u32 next_id = 0x104;
+  *t = (struct thread){0};
+  t->used = 1;
+  t->id = next_id;
+  next_id += 4;
+  t->fn = (u32(*)(void *arg HOME_AREA))fn;
+  t->arg = arg;
+  t->stack = mem;
+  /* The first switch to the thread "returns" to thread_start. Below its
+     return address are the callee-saved registers, 0. */
+  u32 *sp = (u32 *)(mem + THREAD_STACK - 64);
+#if defined(__i386__)
+  sp -= 1; /* thread_start sees an aligned stack and a return address */
+#endif
+  *--sp = (u32)thread_start;
+  for (int i = 1; i < SWITCH_WORDS; i++)
+    *--sp = 0;
+  t->sp = (u32)sp;
+  o->thread = t;
+  if (id)
+    *id = t->id;
+  return object_handle(o);
+}
+
+/** Ends the current thread. */
+static void ExitThread(u32 code) { end_thread(code); }
+
+/** Gives the exit code of a thread, or STILL_ACTIVE (259). */
+static int GetExitCodeThread(void *h, u32 *code) {
+  struct object *o = handle_object(h);
+  if (!o || o->kind != OBJ_THREAD) {
+    last_error = 6; /* ERROR_INVALID_HANDLE */
+    return 0;
+  }
+  *code = o->thread->done ? o->thread->exit_code : 259;
+  return 1;
+}
+
+/** Makes an event. */
+static void *CreateEventW(void *sa, int manual, int initial, const wchar *name) {
+  (void)sa, (void)name;
+  struct object *o = new_object(OBJ_EVENT);
+  if (!o)
+    return 0;
+  o->manual = manual;
+  o->count = initial != 0;
+  return object_handle(o);
+}
+
+/** Sets (3), resets (2) or pulses (1) an event, as SetEvent, ResetEvent and
+    PulseEvent do. */
+static int EventModify(void *h, u32 func) {
+  struct object *o = handle_object(h);
+  if (!o || o->kind != OBJ_EVENT) {
+    last_error = 6; /* ERROR_INVALID_HANDLE */
+    return 0;
+  }
+  if (func == 1) {
+    /* A pulse frees the threads that wait: let them see the event once. */
+    o->count = 1;
+    progress++;
+    struct thread *t = next_thread();
+    if (t)
+      run_thread(t);
+    o->count = 0;
+  } else {
+    o->count = func == 3;
+    progress++;
+  }
+  return 1;
+}
+
+/** Makes a semaphore. */
+static void *CreateSemaphoreW(void *sa, s32 initial, s32 max, const wchar *name) {
+  (void)sa, (void)name;
+  if (initial < 0 || max <= 0 || initial > max) {
+    last_error = 87; /* ERROR_INVALID_PARAMETER */
+    return 0;
+  }
+  struct object *o = new_object(OBJ_SEMAPHORE);
+  if (!o)
+    return 0;
+  o->count = initial;
+  o->max = max;
+  return object_handle(o);
+}
+
+/** Adds n to the count of a semaphore. */
+static int ReleaseSemaphore(void *h, s32 n, s32 *prev) {
+  struct object *o = handle_object(h);
+  if (!o || o->kind != OBJ_SEMAPHORE) {
+    last_error = 6; /* ERROR_INVALID_HANDLE */
+    return 0;
+  }
+  if (n <= 0 || o->count + n > o->max) {
+    last_error = 298; /* ERROR_TOO_MANY_POSTS */
+    return 0;
+  }
+  if (prev)
+    *prev = o->count;
+  o->count += n;
+  progress++;
+  return 1;
+}
+
+/** Returns 1 if the object is signalled, and takes it (an automatic event
+    resets, a semaphore count goes down). */
+static int object_ready(void *p) {
+  struct object *o = p;
+  switch (o->kind) {
+  case OBJ_EVENT:
+    if (!o->count)
+      return 0;
+    if (!o->manual)
+      o->count = 0;
+    return 1;
+  case OBJ_SEMAPHORE:
+    if (o->count <= 0)
+      return 0;
+    o->count--;
+    return 1;
+  case OBJ_THREAD:
+    return o->thread->done;
+  }
+  return 1;
+}
+
+/** Waits for an event, a semaphore or a thread. Other handles (files) are
+    always signalled. */
+static u32 WaitForSingleObject(void *h, u32 ms) {
+  struct object *o = handle_object(h);
+  if (!o)
+    return 0;
+  return wait_for(object_ready, o, ms) ? 0 : WAIT_TIMEOUT;
+}
+
+/** Is never ready: a Sleep waits for its time limit only. */
+static int never_ready(void *p) {
+  (void)p;
+  return 0;
+}
+
+/** Waits ms milliseconds. The other threads run in the time. */
+static void Sleep(u32 ms) {
+  if (ms == INFINITE)
+    fail("Sleep(INFINITE)", 0);
+  if (ms == 0) {
+    struct thread *t = next_thread();
+    if (t)
+      run_thread(t);
+    return;
+  }
+  wait_for(never_ready, 0, ms);
+}
+
+/** Closes a synchronization object. Returns 0 if h is not one. */
+static int close_object(void *h) {
+  struct object *o = handle_object(h);
+  if (!o)
+    return 0;
+  o->kind = OBJ_FREE;
+  return 1;
+}
 
 /** Allocates a TLS slot. Slots 0 to 3 are reserved, as on Windows CE. */
 static u32 TlsAlloc(void) {
   for (u32 i = 0; i < 64; i++)
     if (!(tls_used & (1ull << i))) {
       tls_used |= 1ull << i;
+      for (int t = 0; t < MAX_THREADS; t++)
+        threads[t].tls[i] = 0;
       return i;
     }
   return 0xffffffffu;
@@ -963,37 +1379,122 @@ static int TlsFree(u32 i) {
   if (i >= 64)
     return 0;
   tls_used &= ~(1ull << i);
-  tls_slots[i] = 0;
   return 1;
 }
 
-/** Returns the value of a TLS slot. */
+/** Returns the value of a TLS slot of the current thread. */
 static void *TlsGetValue(u32 i) {
   last_error = 0;
-  return i < 64 ? tls_slots[i] : 0;
+  return i < 64 ? cur->tls[i] : 0;
 }
 
-/** Sets the value of a TLS slot. */
+/** Sets the value of a TLS slot of the current thread. */
 static int TlsSetValue(u32 i, void *v) {
   if (i >= 64)
     return 0;
-  tls_slots[i] = v;
+  cur->tls[i] = v;
   return 1;
 }
 
-/* cerun runs one thread, so the critical sections do nothing. */
+/* A critical section of Windows CE has five words. cerun keeps the
+   recursion count in the first word and the owner thread in the second. */
+struct cs {
+  u32 count;
+  u32 owner;
+  u32 unused[3];
+};
 
-/** Initializes a critical section: does nothing. */
-static void InitializeCriticalSection(void *cs) { (void)cs; }
+/** Initializes a critical section. */
+static void InitializeCriticalSection(struct cs *cs) { *cs = (struct cs){0}; }
 /** Deletes a critical section: does nothing. */
-static void DeleteCriticalSection(void *cs) { (void)cs; }
-/** Enters a critical section: does nothing. */
-static void EnterCriticalSection(void *cs) { (void)cs; }
-/** Leaves a critical section: does nothing. */
-static void LeaveCriticalSection(void *cs) { (void)cs; }
-/** Enters a critical section. cerun has one thread, so it always succeeds. */
-static int TryEnterCriticalSection(void *cs) {
-  (void)cs;
+static void DeleteCriticalSection(struct cs *cs) { (void)cs; }
+
+/** Returns 1 if the current thread can own the critical section, and owns
+    it. */
+static int cs_take(void *p) {
+  struct cs *cs = p;
+  if (cs->count && cs->owner != cur->id)
+    return 0;
+  cs->owner = cur->id;
+  cs->count++;
+  return 1;
+}
+
+/** Enters a critical section; waits while another thread owns it. */
+static void EnterCriticalSection(struct cs *cs) { wait_for(cs_take, cs, INFINITE); }
+/** Leaves a critical section. */
+static void LeaveCriticalSection(struct cs *cs) {
+  if (cs->count && --cs->count == 0) {
+    cs->owner = 0;
+    progress++;
+  }
+}
+/** Enters a critical section if no other thread owns it. */
+static int TryEnterCriticalSection(struct cs *cs) { return cs_take(cs); }
+
+/** Gives the next thread a turn. */
+static int SwitchToThread(void) {
+  struct thread *t = next_thread();
+  if (t)
+    run_thread(t);
+  return t != 0;
+}
+
+/** Sets the priority of a thread: does nothing. */
+static int SetThreadPriority(void *h, s32 priority) {
+  (void)h, (void)priority;
+  return 1;
+}
+
+/** Fills SYSTEM_INFO: one processor and 4 KB pages. */
+static void GetSystemInfo(u32 *si) {
+  for (int i = 0; i < 9; i++)
+    si[i] = 0;
+  si[1] = 4096;       /* dwPageSize */
+  si[2] = 0x10000;    /* lpMinimumApplicationAddress */
+  si[3] = 0x7fffffff; /* lpMaximumApplicationAddress */
+  si[4] = 1;          /* dwActiveProcessorMask */
+  si[5] = 1;          /* dwNumberOfProcessors */
+  si[7] = 0x10000;    /* dwAllocationGranularity */
+}
+
+/** Fails: cerun has no message tables. */
+static u32 FormatMessageW(u32 flags, const void *src, u32 id, u32 lang HOME_AREA,
+                          wchar *buf, u32 size, void *args) {
+  (void)flags, (void)src, (void)id, (void)lang, (void)buf, (void)size;
+  (void)args;
+  last_error = 317; /* ERROR_MR_MID_NOT_FOUND */
+  return 0;
+}
+
+/** Fails: cerun has no devices. */
+static int DeviceIoControl(void *h, u32 code, void *in, u32 in_size HOME_AREA,
+                           void *out, u32 out_size, u32 *done, void *ov) {
+  (void)h, (void)code, (void)in, (void)in_size, (void)out, (void)out_size;
+  (void)done, (void)ov;
+  last_error = 50; /* ERROR_NOT_SUPPORTED */
+  return 0;
+}
+
+/** Gives the directory for temporary files: "\Temp\". */
+static u32 GetTempPathW(u32 size, wchar *buf) {
+  static const char temp[] = "\\Temp\\";
+  u32 n = sizeof(temp) - 1;
+  if (size <= n)
+    return n + 1;
+  for (u32 i = 0; i <= n; i++)
+    buf[i] = (wchar)temp[i];
+  return n;
+}
+
+/** Sets the times of a file: cerun keeps them, so it does nothing. */
+static int SetFileTime(void *h, const void *created, const void *accessed,
+                       const void *written) {
+  (void)created, (void)accessed, (void)written;
+  if (handle_fd(h) < 0) {
+    last_error = 6; /* ERROR_INVALID_HANDLE */
+    return 0;
+  }
   return 1;
 }
 
@@ -1001,23 +1502,6 @@ static int TryEnterCriticalSection(void *cs) {
 static int TerminateProcess(void *process, u32 code) {
   (void)process;
   sys1(NR_exit_group, code);
-  return 0;
-}
-
-/** Ends the thread; cerun has only the main thread, so it ends cerun. */
-static void ExitThread(u32 code) { sys1(NR_exit_group, code); }
-
-/** Fails: cerun runs one thread. */
-static void *CreateThread(void *sa, usize stack, void *fn, void *arg HOME_AREA,
-                          u32 flags, u32 *id) {
-  (void)sa, (void)stack, (void)fn, (void)arg, (void)flags, (void)id;
-  last_error = 50; /* ERROR_NOT_SUPPORTED */
-  return 0;
-}
-
-/** Returns WAIT_OBJECT_0: cerun has nothing to wait for. */
-static u32 WaitForSingleObject(void *h, u32 ms) {
-  (void)h, (void)ms;
   return 0;
 }
 
@@ -1396,19 +1880,25 @@ static int CreateProcessW(const wchar *app, wchar *cmd, void *psa, void *tsa HOM
 static const struct stub coredll[] = {
     F(CloseHandle),
     F(CreateDirectoryW),
+    F(CreateEventW),
     F(CreateFileW),
     F(CreateProcessW),
+    F(CreateSemaphoreW),
     F(CreateThread),
     F(DeleteCriticalSection),
     F(DeleteFileW),
+    F(DeviceIoControl),
     F(EnterCriticalSection),
+    F(EventModify),
     F(ExitThread),
     F(FindClose),
     F(FindFirstFileW),
     F(FindNextFileW),
     F(FlushFileBuffers),
+    F(FormatMessageW),
     F(FreeLibrary),
     F(GetDiskFreeSpaceExW),
+    F(GetExitCodeThread),
     F(GetFileAttributesW),
     F(GetFileInformationByHandle),
     F(GetFileSize),
@@ -1418,7 +1908,9 @@ static const struct stub coredll[] = {
     F(GetProcAddressW),
     F(GetProcessHeap),
     F(GetStdioPathW),
+    F(GetSystemInfo),
     F(GetSystemTime),
+    F(GetTempPathW),
     F(GetTickCount),
     F(GetVersionExW),
     F(HeapAlloc),
@@ -1443,13 +1935,17 @@ static const struct stub coredll[] = {
     F(QueryPerformanceCounter),
     F(QueryPerformanceFrequency),
     F(ReadFile),
+    F(ReleaseSemaphore),
     F(RemoveDirectoryW),
     F(SetEndOfFile),
     F(SetFileAttributesW),
     F(SetFilePointer),
+    F(SetFileTime),
     F(SetLastError),
     F(SetStdioPathW),
+    F(SetThreadPriority),
     F(Sleep),
+    F(SwitchToThread),
     F(SystemTimeToFileTime),
     F(TerminateProcess),
     F(TlsAlloc),
@@ -1481,6 +1977,7 @@ int cerun_main(int argc, char **argv) {
     fail("usage: cerun PROGRAM.EXE [ARGUMENTS...]", 0);
   prog = argv[1];
   entry_fn entry = (entry_fn)load(prog);
+  init_threads();
 
   /* The command line: the arguments without the program name, in quotes
      when they have spaces, as Windows CE gives it to WinMain. */
