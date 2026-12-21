@@ -62,6 +62,13 @@ for arch in $ARCHS; do
     if [ $status -ne 0 ]; then
       echo "FAIL $t ($arch): exit code $status"
       cat "$OUT/$t-$arch.out" "$OUT/$t-$arch.err"
+      if [ $status -ge 128 ]; then
+        # A signal stopped the program. Run it again with the system call
+        # trace of qemu, which shows the last calls and the fault address.
+        echo "The last system calls of $t ($arch):"
+        (cd "$OUT" && $qemu -strace "$OUT/cerun-$arch" "$exe" "$@") 2>&1 |
+          tail -n 40 || :
+      fi
       failed=$((failed + 1))
     # Standard output is in text mode, with CR LF line ends.
     elif ! tr -d '\r' <"$OUT/$t-$arch.out" | diff -u "$dir/$t.expected" -; then
