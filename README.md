@@ -23,6 +23,15 @@ cp cfg/wince-arm.cfg $TC/bin/
 clang --config=wince-arm.cfg -Os hello.c -o hello.exe
 ```
 
+To start a CMake project, use the [CMake template](https://github.com/clang-retro/cmake-template):
+
+```sh
+cmake -B build -DCLANG_RETRO_TARGET=wince-arm
+cmake --build build
+```
+
+Refer to [Start a CMake project](docs/cmake.md).
+
 ## Documentation
 
 - [Building the sysroot](docs/sysroot.md)
