@@ -21,6 +21,7 @@ extra:
 
 nav:
   - "Home": index.md
+  - "Start a CMake project": cmake.md
   - "Building the sysroot": sysroot.md
   - "Writing programs": programs.md
   - "The ABI": abi.md
