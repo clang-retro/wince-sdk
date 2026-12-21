@@ -66,8 +66,11 @@ for arch in $ARCHS; do
         # A signal stopped the program. Run it again with the system call
         # trace of qemu, which shows the last calls and the fault address.
         echo "The last system calls of $t ($arch):"
-        (cd "$OUT" && $qemu -strace "$OUT/cerun-$arch" "$exe" "$@") 2>&1 |
-          tail -n 40 || :
+        (cd "$OUT" && $qemu -strace "$OUT/cerun-$arch" "$exe" "$@") \
+          >"$OUT/$t-$arch.strace" 2>&1 || :
+        head -n 12 "$OUT/$t-$arch.strace"
+        echo ...
+        tail -n 30 "$OUT/$t-$arch.strace"
       fi
       failed=$((failed + 1))
     # Standard output is in text mode, with CR LF line ends.

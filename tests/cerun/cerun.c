@@ -1059,6 +1059,12 @@ static void init_threads(void) {
   if (kdata_mapped) {
     *(volatile u32 *)KDATA_CURPROC = 0x42;
     *(volatile u32 *)KDATA_CURTHREAD = cur->id;
+  } else {
+    /* GetCurrentThreadId and GetCurrentProcessId of the program read this
+       page. On x86, MIPS and SuperH it is below 64 KiB, which Linux refuses
+       when vm.mmap_min_addr is larger than 0x5000. */
+    msg("cerun: warning: cannot map the kernel data page at 0x%x; "
+        "set vm.mmap_min_addr to 4096 or less\n", KDATA_PAGE);
   }
 }
 

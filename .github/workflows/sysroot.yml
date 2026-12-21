@@ -78,6 +78,9 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends clang lld qemu-user meson ninja-build cmake
+          # cerun maps the Windows CE kernel data page at 0x5000 (x86, MIPS and
+          # SuperH). The runners refuse addresses below 64 KiB.
+          sudo sysctl -w vm.mmap_min_addr=4096
           # cerun for SuperH is built with GCC, because the clang of Ubuntu has no SuperH target.
           if [ "${{ startsWith(matrix.arch, 'sh') }}" = true ]; then
             sudo apt-get install -y --no-install-recommends gcc-sh4-linux-gnu

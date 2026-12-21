@@ -46,6 +46,18 @@ qemu-arm /tmp/cerun-arm hello.exe arg1 arg2
 The exit code of cerun is the exit code of the program. cerun stops with
 exit code 125 if it cannot load the program.
 
+For x86, MIPS and SuperH programs, cerun maps the kernel data page of
+Windows CE at address 0x5000. `GetCurrentThreadId` and
+`GetCurrentProcessId` read this page. Linux refuses this address when
+`vm.mmap_min_addr` is larger than 0x5000. The default of many Linux
+systems is 65536. Then cerun shows a warning, and a program that reads
+the page stops with a segmentation fault. To make the address available,
+do this command:
+
+```sh
+sudo sysctl -w vm.mmap_min_addr=4096
+```
+
 ## The tests
 
 `tests/run-tests.sh` compiles the programs in `tests/c/` and
