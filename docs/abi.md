@@ -70,7 +70,9 @@ of the Microsoft structure layout.
 - 64-bit arguments start at an even-numbered register.
 - The default is MIPSII with software floating point. For a device with
   an FPU, use `-mhard-float`. For MIPSIV, use `-march=mips4`.
-- There is no `.pdata` function table. Exceptions are SjLj.
+- There is no `.pdata` function table. Exceptions use DWARF unwind
+  tables in the `.eh_frame` section. The compiler back end can not lower
+  SjLj exceptions for MIPS.
 
 ## SuperH
 
@@ -86,7 +88,9 @@ of the Microsoft structure layout.
 - On the SH-4, `FPSCR.PR` is 0 (single precision) at calls.
 - Atomic loads and stores are usual instructions. Read-modify-write
   atomic operations call the `__sync_*` routines of `libwince.a`.
-- There is no `.pdata` function table. Exceptions are SjLj.
+- There is no `.pdata` function table. Exceptions use DWARF unwind
+  tables (`.eh_frame`). A landing pad gets the exception pointer in r4
+  and the selector in r5.
 - For all the rules, refer to the clang-retro LLVM documentation
   (Windows CE on SuperH).
 

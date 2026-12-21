@@ -1,7 +1,11 @@
-# Build the Windows CE sysroots with the nightly clang-retro toolchain and
-# run the C tests under cerun and qemu-user. Pull requests run this only
-# when they change the sysroot, its sources or the tests. Pushes to main
-# always run it.
+# Build the Windows CE sysroots with the newest clang-retro LLVM tools and
+# run the C and C++ tests under cerun and qemu-user.
+#
+# clang comes from clang-retro/llvm's llvm-prebuilt release, which holds the
+# LLVM tools built from recent commits of its main branch. The newest Linux
+# one is used, with compiler-rt and the C++ libraries from the same commit.
+# Pull requests run this only when they change the sysroot, its sources or
+# the tests. Pushes to main always run it.
 name: sysroot
 
 on:
@@ -65,15 +69,6 @@ jobs:
           persist-credentials: false
           repository: clang-retro/win32-sdk
           path: win32-sdk
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          repository: clang-retro/llvm
-          path: llvm
-          sparse-checkout: |
-            compiler-rt
-            cmake
-            llvm/cmake
       - name: Get mingw-w64
         run: |
           git init -q mingw-w64
@@ -83,11 +78,32 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends clang lld qemu-user meson ninja-build cmake
+          # cerun maps the Windows CE kernel data page at 0x5000 (x86, MIPS and
+          # SuperH). The runners refuse addresses below 64 KiB.
+          sudo sysctl -w vm.mmap_min_addr=4096
           # cerun for SuperH is built with GCC, because the clang of Ubuntu has no SuperH target.
           if [ "${{ startsWith(matrix.arch, 'sh') }}" = true ]; then
             sudo apt-get install -y --no-install-recommends gcc-sh4-linux-gnu
           fi
-          curl -fsSL https://clang-retro.github.io/install.sh | sh -s -- -p "$HOME/clang-retro" win16
+      - name: Get clang
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          asset=$(gh api repos/clang-retro/llvm/releases/tags/llvm-prebuilt --jq \
+            '[.assets[] | select(.name | startswith("llvm-linux-"))] | sort_by(.created_at) | last | .name')
+          echo "Using $asset"
+          gh release download llvm-prebuilt -R clang-retro/llvm -p "$asset" -O llvm.tar.zst
+          mkdir -p "$HOME/clang-retro"
+          tar --zstd -xf llvm.tar.zst -C "$HOME/clang-retro"
+          rm llvm.tar.zst
+          sha=${asset#llvm-linux-}
+          echo "LLVM_SHA=${sha%%-*}" >> "$GITHUB_ENV"
+      - name: Get compiler-rt and the C++ libraries
+        run: |
+          git init -q llvm
+          git -C llvm sparse-checkout set compiler-rt cmake llvm/cmake llvm/utils/llvm-lit runtimes libcxx libcxxabi libunwind libc/shared libc/src/__support libc/hdr libc/include/llvm-libc-macros libc/include/llvm-libc-types third-party/benchmark
+          git -C llvm fetch -q --depth 1 --filter=blob:none https://github.com/clang-retro/llvm "$LLVM_SHA"
+          git -C llvm checkout -q FETCH_HEAD
       - name: Does the toolchain have the Windows CE targets?
         id: wince
         run: |
@@ -96,7 +112,7 @@ jobs:
               grep -q _WIN32_WCE; then
             echo ok=true >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::The nightly clang-retro toolchain has no $triple target yet, so the sysroot is not built."
+            echo "::notice::The clang-retro LLVM tools have no $triple target yet, so the sysroot is not built."
           fi
       - name: Build the sysroot
         if: steps.wince.outputs.ok == 'true'
@@ -104,7 +120,7 @@ jobs:
           BIN=$HOME/clang-retro/bin LLVM_SRC=$PWD/llvm MINGW_SRC=$PWD/mingw-w64 \
           PICOLIBC_SRC=$PWD/picolibc WIN32_SDK_SRC=$PWD/win32-sdk WORK=$PWD/work \
             sh sdk/build-sysroot.sh ${{ matrix.name }} "$HOME/clang-retro/sysroots/${{ matrix.name }}" ||
-            { tail -50 work/*.log; exit 1; }
+            { tail -n 50 work/*.log work/cxx/*.log; exit 1; }
       - name: Run the tests
         if: steps.wince.outputs.ok == 'true'
         run: |

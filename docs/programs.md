@@ -56,7 +56,31 @@ Windows CE does not set up TLS directories. The compiler uses emulated
 TLS for the Windows CE targets. `__thread` and `thread_local` operate
 through `TlsAlloc`.
 
-## Exceptions
+## C++
 
-The Windows CE targets use setjmp/longjmp (SjLj) exceptions. The SDK does
-not have C++ libraries yet.
+The ARM, x86 and MIPS sysroots have libc++, libc++abi and libunwind
+(static libraries). The config files select libc++ and link the three
+libraries. Use `clang++` with the config file:
+
+```sh
+clang++ --config=wince-arm.cfg -std=c++2c -Os hello.cpp -o hello.exe
+```
+
+The libraries support C++26 (`-std=c++2c`) where libc++ has the feature.
+The test program (`tests/cxx/cxx26.cpp`) uses exceptions, RTTI,
+`std::format`, ranges, coroutines, `std::flat_map`, `std::expected` and
+`std::mdspan`. `std::thread` and the mutexes use the thread functions of
+`coredll.dll`.
+
+The exception model changes with the processor:
+
+| Processor | Exceptions | Unwind tables |
+| --- | --- | --- |
+| ARM, x86 | setjmp/longjmp (SjLj) | None |
+| MIPS, SuperH | DWARF | `.eh_frame` |
+
+Windows CE has no list of the loaded modules. Thus on MIPS and SuperH, libunwind
+finds the unwind tables through the `__eh_frame_start` and
+`__eh_frame_end` symbols. The linker (`ld.lld`) defines them at the
+start and the end of the `.eh_frame` section of the program.
+
