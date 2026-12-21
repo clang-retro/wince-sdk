@@ -117,7 +117,7 @@ jobs:
           BIN=$HOME/clang-retro/bin LLVM_SRC=$PWD/llvm MINGW_SRC=$PWD/mingw-w64 \
           PICOLIBC_SRC=$PWD/picolibc WIN32_SDK_SRC=$PWD/win32-sdk WORK=$PWD/work \
             sh sdk/build-sysroot.sh ${{ matrix.name }} "$HOME/clang-retro/sysroots/${{ matrix.name }}" ||
-            { tail -50 work/*.log work/cxx/*.log; exit 1; }
+            { tail -n 50 work/*.log work/cxx/*.log; exit 1; }
       - name: Run the tests
         if: steps.wince.outputs.ok == 'true'
         run: |
