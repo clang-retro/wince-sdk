@@ -21,6 +21,7 @@ extra:
 
 nav:
   - "Home": index.md
+  - "Quick start": quick-start.md
   - "Start a CMake project": cmake.md
   - "Building the sysroot": sysroot.md
   - "Writing programs": programs.md
